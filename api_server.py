@@ -36,7 +36,11 @@ from flasgger import Swagger
 
 from graph_factory import GraphFactory
 from graph_registry import GraphRegistry
-from imputation_service import find_malformed_alleles, _get_ard
+from imputation_service import (
+    GraphLociOrderError,
+    _get_ard,
+    find_malformed_alleles,
+)
 
 
 def _impute_timeout_secs():
@@ -200,6 +204,9 @@ def _do_impute():
     except KeyError:
         logger.error("no graph available for request (graph=%r)", graph_name)
         return jsonify({"error": "No graph available"}), 503
+    except GraphLociOrderError as e:
+        logger.error("graph %r refused to load: %s", graph_name, e)
+        return jsonify({"error": str(e)}), 503
 
     req_id = next(_REQ_COUNTER)
     t_start = time.time()
@@ -347,11 +354,16 @@ def impute_get():
           form actually imputed.
     responses:
       200:
-        description: Imputation result with ranked umug/pmug genotypes and populations.
+        description: >
+          Imputation result with ranked umug/pmug genotypes and populations.
+          "status" is "ok" for a normal result. It is "plan_c" (with
+          "plan_c": true and a "warning") when no haplotype in the graph
+          matched the input and the results come from the missing-data
+          fallback; those frequencies are not population estimates.
       400:
         description: Missing/invalid parameters or unknown graph.
       503:
-        description: No graph available.
+        description: No graph available, or the graph failed to load.
     """
     return _do_impute()
 
@@ -398,11 +410,16 @@ def impute_post():
               example: "auto"
     responses:
       200:
-        description: Imputation result with ranked umug/pmug genotypes and populations.
+        description: >
+          Imputation result with ranked umug/pmug genotypes and populations.
+          "status" is "ok" for a normal result. It is "plan_c" (with
+          "plan_c": true and a "warning") when no haplotype in the graph
+          matched the input and the results come from the missing-data
+          fallback; those frequencies are not population estimates.
       400:
         description: Missing/invalid parameters or unknown graph.
       503:
-        description: No graph available.
+        description: No graph available, or the graph failed to load.
     """
     return _do_impute()
 
