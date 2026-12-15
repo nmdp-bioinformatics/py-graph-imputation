@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from grim.fileio import open_text, resolve_path
 from grim.imputation.impute import Imputation, clean_up_gl  # noqa: F401
 from grim.imputation.networkx_graph import Graph
 
@@ -183,12 +184,12 @@ def _read_graph_loci_map(node_file):
     the complete ordering. Returns None if the file can't be read.
     """
     try:
-        path = Path(node_file)
+        path = Path(resolve_path(node_file))
         if not path.is_file():
             return None
         best_width = 0
         loci_map = {}
-        with open(path) as f:
+        with open_text(path) as f:
             header = f.readline()  # skip header
             # Scan a bounded number of rows; full-width nodes define the order.
             for count, line in enumerate(f):
@@ -294,10 +295,10 @@ def _read_graph_populations(info_node_path):
     Returns a list like ["CAU", "HIS", ...] or None if unavailable.
     """
     try:
-        path = Path(info_node_path)
+        path = Path(resolve_path(info_node_path))
         if not path.is_file():
             return None
-        with open(path) as f:
+        with open_text(path) as f:
             header = f.readline().strip().split(",")
             try:
                 pop_col = next(

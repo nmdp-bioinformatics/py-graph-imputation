@@ -4,6 +4,8 @@ import json
 import pathlib
 import argparse
 
+from grim.fileio import open_for_write, output_path
+
 
 def produce_hpf(conf_file):
     # Read configuration file and load properties
@@ -15,7 +17,9 @@ def produce_hpf(conf_file):
     output_dir = project_dir + conf.get("graph_files_path")
     pop_ratio_dir = project_dir + conf.get("pops_count_file")
     # Output in HaplotypePopulationFrequency (hpf) csv file
-    freq_file = project_dir + conf.get("freq_file")
+    freq_file = output_path(
+        project_dir + conf.get("freq_file"), conf.get("compress_graph_files", False)
+    )
 
     # Create output directory if it doesn't exist
     pathlib.Path(output_dir).mkdir(parents=True, exist_ok=True)
@@ -67,7 +71,7 @@ def produce_hpf(conf_file):
     header = ["hap", "pop", "freq"]
 
     print("Writing hpf File:\t {}".format(freq_file))
-    with open(freq_file, mode="w") as csv_file:
+    with open_for_write(freq_file) as csv_file:
         csv_writer = csv.writer(csv_file, delimiter=",", quoting=csv.QUOTE_NONE)
         csv_writer.writerow(header)
         for pop_haplotype in pop_hap_combos:

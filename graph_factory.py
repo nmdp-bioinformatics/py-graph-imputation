@@ -36,6 +36,7 @@ import time
 import traceback
 from pathlib import Path
 
+from grim.fileio import open_for_write, output_path
 from graph_generation import generate_neo4j_multi_hpf
 
 try:
@@ -151,7 +152,9 @@ def produce_hpf_from_hfx(config):
 
     pops = config["populations"]
     freq_data_dir = Path(config["freq_data_dir"])
-    freq_file = Path(config["freq_file"])
+    freq_file = Path(
+        output_path(config["freq_file"], config.get("compress_graph_files", False))
+    )
     pops_count_file = Path(config["pops_count_file"])
 
     freq_file.parent.mkdir(parents=True, exist_ok=True)
@@ -185,7 +188,7 @@ def produce_hpf_from_hfx(config):
             pcf.write(f"{pop},{pop_count[pop]},{ratio}\n")
 
     print(f"Writing hpf File:\t {freq_file}")
-    with open(freq_file, "w", newline="") as csv_file:
+    with open_for_write(freq_file, newline="") as csv_file:
         writer = csv.writer(csv_file, delimiter=",", quoting=csv.QUOTE_NONE)
         writer.writerow(["hap", "pop", "freq"])
         for pop in pops:
@@ -220,6 +223,7 @@ def build_generation_config(
     number_of_pop_results=100,
     epsilon=1e-3,
     source_type="freqs",
+    compress_graph_files=False,
 ):
     """
     Build (and return) the config dict for a generated graph, plus the paths
@@ -253,6 +257,8 @@ def build_generation_config(
         "output_haplotypes": True,
         # Frequency source: "freqs" (<POP>.freqs.gz) or "hfx" (<POP>.hfx bundle)
         "freq_source_type": source_type,
+        # Write graph CSVs (and hpf) as .csv.gz; readers accept either form
+        "compress_graph_files": compress_graph_files,
         "freq_data_dir": str(freq_data_dir),
         # All generated artifacts live inside this graph's own csv dir
         "freq_file": str(csv_dir / "hpf.csv"),

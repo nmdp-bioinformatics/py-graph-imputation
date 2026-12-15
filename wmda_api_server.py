@@ -95,7 +95,8 @@ def config_path():
 
 
 def graph_is_built():
-    return (Path(GRAPHS_ROOT) / GRAPH_NAME / "csv" / "nodes.csv").is_file()
+    nodes = Path(GRAPHS_ROOT) / GRAPH_NAME / "csv" / "nodes.csv"
+    return nodes.is_file() or nodes.with_name("nodes.csv.gz").is_file()
 
 
 def build_wmda_graph():
