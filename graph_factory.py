@@ -72,25 +72,38 @@ def hfx_loci_map(hfx_path):
         loci = [a.split("*")[0] for a in bundle.rows[0][0].split("~")]
     if not loci:
         raise ValueError(f"Could not determine loci from HFX bundle: {hfx_path}")
-    # 9-locus HFX haplotypes carry a single DRB3/4/5 slot (the allele may be
-    # DRB3*, DRB4*, DRB5* or the DRBX*NNNN placeholder), but the bundle
-    # metadata lists them as separate loci. Collapse them onto ONE position so
-    # the graph has 9 positions; several names may share an index.
+    return alphabetical_loci_map(loci)
+
+
+def alphabetical_loci_map(loci):
+    """
+    Build a {locus: 1-based index} map with positions in ALPHABETICAL order.
+
+    The imputation engine (Imputation.gl2haps) sorts each input haplotype's
+    alleles alphabetically before looking it up, so graph node names must use
+    the same order. HFX bundles list loci in their own order (e.g. A,C,B,DRB1),
+    which would make every lookup containing those loci miss the graph and fall
+    through to plan C. The graph generator places each allele by its loci_map
+    index, so an alphabetical map is enough to make node names match.
+
+    9-locus HFX haplotypes carry a single DRB3/4/5 slot (the allele may be
+    DRB3*, DRB4*, DRB5* or the DRBX*NNNN placeholder), but the bundle metadata
+    lists them as separate loci. They are collapsed onto ONE position (sorted
+    as "DRB3", which is where any of those allele names sorts), so several
+    names may share an index.
+    """
+    has_drb345 = any(locus in DRB345_LOCI for locus in loci)
+    slots = sorted({locus for locus in loci if locus not in DRB345_LOCI})
+    if has_drb345:
+        slots = sorted(slots + [DRB345_LOCI[0]])
+
     loci_map = {}
-    drb345_idx = None
-    pos = 0
-    for locus in loci:
-        if locus in DRB345_LOCI:
-            if drb345_idx is None:
-                pos += 1
-                drb345_idx = pos
-            loci_map[locus] = drb345_idx
+    for pos, slot in enumerate(slots, start=1):
+        if has_drb345 and slot == DRB345_LOCI[0]:
+            for locus in DRB345_LOCI:
+                loci_map[locus] = pos
         else:
-            pos += 1
-            loci_map[locus] = pos
-    if drb345_idx is not None:
-        for locus in DRB345_LOCI:
-            loci_map.setdefault(locus, drb345_idx)
+            loci_map[slot] = pos
     return loci_map
 
 
