@@ -142,6 +142,10 @@ This will produce files in `output` directory as:
 
 
 
+#### Reduce disk usage with gzip
+
+Graph files can be stored compressed. Add `"compress_graph_files": true` to the configuration and generation writes `hpf.csv.gz`, `nodes.csv.gz`, `edges.csv.gz`, `top_links.csv.gz` and `info_node.csv.gz` (about 4x smaller overall, 7x for `edges.csv`). Keep the plain `.csv` names in the configuration: when loading a graph, `X.csv` or `X.csv.gz` is used, whichever exists. Existing uncompressed graphs still load unchanged, and gzipping them by hand (`gzip edges.csv`) also works.
+
 ### Development
 How to develop on the project locally.
 

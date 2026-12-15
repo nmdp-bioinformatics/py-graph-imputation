@@ -9,6 +9,8 @@ from collections import defaultdict, namedtuple
 from itertools import combinations, count
 from operator import indexOf, add
 
+from grim.fileio import open_for_write, open_text, output_path, resolve_path
+
 import sys
 import os
 
@@ -249,8 +251,9 @@ def generate_graph(
     if em_pop:
         pops = em_pop
     freq_trim = conf.get("freq_trim_threshold")
+    compress = conf.get("compress_graph_files", False)
 
-    freq_file = path + conf.get("freq_file")
+    freq_file = resolve_path(path + conf.get("freq_file"))
     dict_count_of_pop = {}
 
     pop_ratio_dir = path + conf.get("pops_count_file", "")
@@ -317,7 +320,7 @@ def generate_graph(
     pop_hap_combos = {}
 
     num_of_alleles = len(FULL_LOCI)
-    with open(freq_file) as f:
+    with open_text(freq_file) as f:
         for hap_line in f:
             if not hap_line:
                 continue
@@ -418,9 +421,9 @@ def generate_graph(
     # #### Build Nodes file
 
     header = ["haplotypeId:ID(HAPLOTYPE)", "name", "loci:LABEL", "frequency:DOUBLE[]"]
-    node_file = csvdir + conf.get("node_csv_file")
+    node_file = output_path(csvdir + conf.get("node_csv_file"), compress)
     print("build nodes file", file=sys.stderr)
-    with open(node_file, mode="w") as csvfile:
+    with open_for_write(node_file) as csvfile:
         csv_writer = csv.writer(csvfile)
         csv_writer.writerow(header)
         for loci in all_combo_list:
@@ -434,9 +437,9 @@ def generate_graph(
     # #### Build Edges File
 
     edgeheader = [":START_ID(HAPLOTYPE)", ":END_ID(HAPLOTYPE)", "CP:DOUBLE[]", ":TYPE"]
-    edge_file = csvdir + conf.get("edges_csv_file")
+    edge_file = output_path(csvdir + conf.get("edges_csv_file"), compress)
     print("build edges file", file=sys.stderr)
-    with open(edge_file, mode="w") as csvfile:
+    with open_for_write(edge_file) as csvfile:
         csv_writer = csv.writer(csvfile)
         csv_writer.writerow(edgeheader)
 
@@ -460,9 +463,9 @@ def generate_graph(
     # #### Generate Top Links file
 
     topheader = [":START_ID(HAPLOTYPE)", ":END_ID(HAPLOTYPE)", ":TYPE"]
-    top_links_file = csvdir + conf.get("top_links_csv_file")
+    top_links_file = output_path(csvdir + conf.get("top_links_csv_file"), compress)
     print("build top links file", file=sys.stderr)
-    with open(top_links_file, mode="w") as csvfile:
+    with open_for_write(top_links_file) as csvfile:
         csv_writer = csv.writer(csvfile)
         csv_writer.writerow(topheader)
         for loci in nodes_plan_a:
@@ -483,8 +486,8 @@ def generate_graph(
         "populations:STRING[]",
         "INFO_NODE:LABEL",
     ]
-    top_links_file = csvdir + conf.get("info_node_csv_file")
-    with open(top_links_file, mode="w") as csvfile:
+    info_node_file = output_path(csvdir + conf.get("info_node_csv_file"), compress)
+    with open_for_write(info_node_file) as csvfile:
         csv_writer = csv.writer(csvfile)
         csv_writer.writerow(infonode_header)
         csv_writer.writerow([1, ";".join(pops), "INFO_NODE"])
