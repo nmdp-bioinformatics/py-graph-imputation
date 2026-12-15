@@ -23,8 +23,12 @@ Run (multiple graphs, lazy load):
 """
 
 import argparse
+import itertools
 import os
 import logging
+import signal
+import threading
+import time
 
 from flask import Flask, request, jsonify, redirect
 from flask_cors import CORS
@@ -32,9 +36,48 @@ from flasgger import Swagger
 
 from graph_factory import GraphFactory
 from graph_registry import GraphRegistry
-from imputation_service import find_malformed_alleles
+from imputation_service import (
+    GraphLociOrderError,
+    _get_ard,
+    find_malformed_alleles,
+)
+
+
+def _impute_timeout_secs():
+    """Per-request imputation time limit (GRIM_IMPUTE_TIMEOUT, seconds).
+
+    Default 30. 0 or an invalid value disables the limit. Keep this below the
+    gunicorn --timeout so a slow request fails alone instead of getting the
+    whole worker SIGKILLed.
+    """
+    raw = os.environ.get("GRIM_IMPUTE_TIMEOUT", "30")
+    try:
+        val = float(raw)
+    except ValueError:
+        return 0.0
+    return val if val > 0 else 0.0
+
+
+class ImputeTimeout(BaseException):
+    """Raised by the SIGALRM handler. Derives from BaseException so that
+    ``except Exception`` blocks inside the engine cannot swallow it."""
+
+
+def _on_impute_alarm(signum, frame):
+    raise ImputeTimeout()
+
+
+def _rss_mb():
+    """Current resident set size of this process in MB (Linux; 0 elsewhere)."""
+    try:
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1048576
+    except Exception:  # noqa: BLE001
+        return 0.0
+
 
 logger = logging.getLogger("api_server")
+_REQ_COUNTER = itertools.count(1)  # per-process request ids (use with pid)
 
 app = Flask(__name__)
 CORS(app)
@@ -161,20 +204,76 @@ def _do_impute():
     except KeyError:
         logger.error("no graph available for request (graph=%r)", graph_name)
         return jsonify({"error": "No graph available"}), 503
+    except GraphLociOrderError as e:
+        logger.error("graph %r refused to load: %s", graph_name, e)
+        return jsonify({"error": str(e)}), 503
 
+    req_id = next(_REQ_COUNTER)
+    t_start = time.time()
+    rss_start = _rss_mb()
+    logger.info(
+        "impute start id=%d pid=%d rss=%.0fMB len=%d input=%.400r",
+        req_id,
+        os.getpid(),
+        rss_start,
+        len(params["glstring"]),
+        params["glstring"],
+    )
+    timeout_secs = _impute_timeout_secs()
+    # SIGALRM only works in the main thread of the process (true for gunicorn
+    # sync workers); otherwise run without a limit.
+    use_alarm = (
+        timeout_secs > 0 and threading.current_thread() is threading.main_thread()
+    )
     try:
-        result = service.impute(
-            gl_string=params["glstring"],
-            pop1=params["pop1"],
-            pop2=params["pop2"],
-            output=params["output"],
-            number_of_results=params["number_of_results"],
-            number_of_pop_results=params["number_of_pop_results"],
-            marginal_ratio_threshold=params["marginal_ratio_threshold"],
-            expand=params["expand"],
-        )
+        if use_alarm:
+            old_handler = signal.signal(signal.SIGALRM, _on_impute_alarm)
+            signal.setitimer(signal.ITIMER_REAL, timeout_secs)
+        try:
+            result = service.impute(
+                gl_string=params["glstring"],
+                pop1=params["pop1"],
+                pop2=params["pop2"],
+                output=params["output"],
+                number_of_results=params["number_of_results"],
+                number_of_pop_results=params["number_of_pop_results"],
+                marginal_ratio_threshold=params["marginal_ratio_threshold"],
+                expand=params["expand"],
+            )
+        finally:
+            if use_alarm:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, old_handler)
         result["graph"] = graph_name or registry.default_name
+        rss_end = _rss_mb()
+        logger.info(
+            "impute end   id=%d pid=%d secs=%.2f rss=%.0fMB delta=%+.0fMB status=%s",
+            req_id,
+            os.getpid(),
+            time.time() - t_start,
+            rss_end,
+            rss_end - rss_start,
+            result.get("status"),
+        )
         return jsonify(result), 200
+    except ImputeTimeout:
+        logger.warning(
+            "impute timeout id=%d pid=%d after %.1fs (limit %gs) input=%.400r",
+            req_id,
+            os.getpid(),
+            time.time() - t_start,
+            timeout_secs,
+            params["glstring"],
+        )
+        return (
+            jsonify(
+                {
+                    "error": f"Imputation exceeded the {timeout_secs:g}s time "
+                    "limit; the typing is likely too ambiguous.",
+                }
+            ),
+            504,
+        )
     except ValueError as e:
         logger.warning(
             "bad impute request (graph=%r, glstring=%r): %s",
@@ -255,11 +354,16 @@ def impute_get():
           form actually imputed.
     responses:
       200:
-        description: Imputation result with ranked umug/pmug genotypes and populations.
+        description: >
+          Imputation result with ranked umug/pmug genotypes and populations.
+          "status" is "ok" for a normal result. It is "plan_c" (with
+          "plan_c": true and a "warning") when no haplotype in the graph
+          matched the input and the results come from the missing-data
+          fallback; those frequencies are not population estimates.
       400:
         description: Missing/invalid parameters or unknown graph.
       503:
-        description: No graph available.
+        description: No graph available, or the graph failed to load.
     """
     return _do_impute()
 
@@ -306,11 +410,16 @@ def impute_post():
               example: "auto"
     responses:
       200:
-        description: Imputation result with ranked umug/pmug genotypes and populations.
+        description: >
+          Imputation result with ranked umug/pmug genotypes and populations.
+          "status" is "ok" for a normal result. It is "plan_c" (with
+          "plan_c": true and a "warning") when no haplotype in the graph
+          matched the input and the results come from the missing-data
+          fallback; those frequencies are not population estimates.
       400:
         description: Missing/invalid parameters or unknown graph.
       503:
-        description: No graph available.
+        description: No graph available, or the graph failed to load.
     """
     return _do_impute()
 
@@ -721,6 +830,13 @@ def configure_graphs(
                 len(svc.populations),
                 len(svc.config["loci_map"]),
             )
+
+        # Warm py-ard once here, before gunicorn forks workers, so they inherit
+        # a working instance instead of racing to create its SQLite DB lazily.
+        for name in to_load:
+            ver = registry.get(name).config.get("imgt_version")
+            if _get_ard(ver) is None:
+                logger.warning("py-ard warm-up failed (version=%s)", ver or "Latest")
 
 
 def _bootstrap_from_env():

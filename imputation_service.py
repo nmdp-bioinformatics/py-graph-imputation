@@ -87,7 +87,10 @@ def _get_ard(imgt_version=None):
             key,
             e,
         )
-        ard = None
+        # Do not cache the failure: a transient error (e.g. several gunicorn
+        # workers racing to create py-ard's SQLite DB) must not disable
+        # expansion for the life of the process. The next request retries.
+        return None
     _ARD_CACHE[key] = ard
     return ard
 
@@ -220,6 +223,38 @@ def _read_graph_loci_map(node_file):
         return None
 
 
+class GraphLociOrderError(ValueError):
+    """The graph's locus order does not match the engine's lookup order."""
+
+
+def check_loci_order(loci_map, source="graph"):
+    """
+    Raise GraphLociOrderError unless locus positions are in alphabetical order.
+
+    The engine (Imputation.gl2haps) sorts each input haplotype's alleles
+    alphabetically and looks that string up as a node name. If the graph's
+    nodes were written in any other locus order (e.g. HFX's A~C~B~DRB1~...),
+    no lookup containing the out-of-order loci can ever match: plan A and
+    plan B find nothing and every such request silently falls through to
+    plan C. Refusing to load such a graph turns that silent failure into an
+    error at load time. Several names may share one position (DRB3/4/5/X).
+    """
+    slots = {}
+    for locus, pos in loci_map.items():
+        slots.setdefault(pos, []).append(locus + "*")
+    ordered = [sorted(slots[p]) for p in sorted(slots)]
+    for prev, nxt in zip(ordered, ordered[1:]):
+        if prev[-1] >= nxt[0]:
+            order = "~".join("/".join(n.rstrip("*") for n in s) for s in ordered)
+            raise GraphLociOrderError(
+                f"{source} locus order {order} is not alphabetical. The "
+                f"imputation engine looks haplotypes up in alphabetical locus "
+                f"order, so this graph would silently return plan-C results "
+                f"for most inputs. Regenerate it with the current "
+                f"graph_factory (which writes alphabetical node names)."
+            )
+
+
 def _default_plan_b_matrix(n_loci):
     """
     Build a Plan B fallback matrix for n_loci, following the built-in pattern:
@@ -311,6 +346,9 @@ def build_config(conf_file):
     graph_loci_map = _read_graph_loci_map(node_file)
     if graph_loci_map:
         loci_map = graph_loci_map
+    # Fail before the (minutes-long) graph build rather than serve plan-C
+    # results for every out-of-order input.
+    check_loci_order(loci_map, source=f"Graph {node_file}")
 
     # The graph's frequency vectors have one entry PER population, in the order
     # the graph was generated. The authoritative population list lives in
@@ -536,6 +574,22 @@ def _rank_haps_pops(res, limit, marginal_ratio_threshold=None):
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
+
+# Imputation.comp_phase_prob_plan_c labels every result's population as this
+# sentinel (grim/imputation/impute.py). It is the only reliable plan-C marker:
+# Imputation.plan is overwritten by the phased pass and isn't set for it.
+PLAN_C_POP = "all_pops"
+
+
+def _used_plan_c(res_muugs, res_haps):
+    """True if either result set came from the plan-C missing-data fallback."""
+    if res_muugs and isinstance(res_muugs.get("Pops"), dict):
+        if any(PLAN_C_POP in key.split(",") for key in res_muugs["Pops"]):
+            return True
+    if res_haps and isinstance(res_haps.get("Pops"), list):
+        if any(PLAN_C_POP in pair for pair in res_haps["Pops"]):
+            return True
+    return False
 
 
 class ImputationService:
@@ -815,6 +869,28 @@ class ImputationService:
             response["message"] = "No imputation output for the given input."
             logger.info(
                 "impute miss: no output. input=%r imputed=%r pop1=%r pop2=%r",
+                original_gl_string,
+                gl_string,
+                pop1,
+                pop2,
+            )
+
+        # Plan C means no full or partial haplotype in the graph matched the
+        # input. Its frequencies are built from factor_missing_data (one factor
+        # per locus) and it carries no population information, so it must not
+        # be reported as a normal "ok" result.
+        response["plan_c"] = _used_plan_c(res_muugs, res_haps)
+        if response["plan_c"] and not empty:
+            response["status"] = "plan_c"
+            response["warning"] = (
+                "No haplotypes in this graph matched the input, so these "
+                "results come from the plan-C missing-data fallback. "
+                "Frequencies are not population estimates and populations "
+                "are reported as 'all_pops'. Check the typing (invalid or "
+                "very rare alleles) and that the graph covers these loci."
+            )
+            logger.warning(
+                "impute plan C fallback: input=%r imputed=%r pop1=%r pop2=%r",
                 original_gl_string,
                 gl_string,
                 pop1,
