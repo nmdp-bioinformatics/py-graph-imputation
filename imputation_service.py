@@ -86,7 +86,10 @@ def _get_ard(imgt_version=None):
             key,
             e,
         )
-        ard = None
+        # Do not cache the failure: a transient error (e.g. several gunicorn
+        # workers racing to create py-ard's SQLite DB) must not disable
+        # expansion for the life of the process. The next request retries.
+        return None
     _ARD_CACHE[key] = ard
     return ard
 
