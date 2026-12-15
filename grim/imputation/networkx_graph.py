@@ -13,6 +13,8 @@ from contextlib import contextmanager
 import numpy as np
 from tqdm.auto import tqdm
 
+from grim.fileio import open_text, resolve_path
+
 
 @contextmanager
 def _phase(desc):
@@ -73,7 +75,7 @@ class Graph(object):
         edges. The resulting arrays are identical to the previous implementation.
         """
         nodesDict = dict()  # csv node id (int) -> haplotype name
-        with open(nodesFile) as nodesfile:
+        with open_text(resolve_path(nodesFile)) as nodesfile:
             readNodes = csv.reader(nodesfile, delimiter=",")
             next(readNodes)
             for row in tqdm(readNodes, desc="Vertices Creation:"):
@@ -103,7 +105,7 @@ class Graph(object):
 
         edge_keys = array("Q")
         # Add edges from file
-        with open(edgesFile) as edgesfile:
+        with open_text(resolve_path(edgesFile)) as edgesfile:
             readEdges = csv.reader(edgesfile, delimiter=",")
             next(readEdges)
             for row in tqdm(readEdges, desc="Edges Creation:"):
@@ -124,7 +126,7 @@ class Graph(object):
 
         whole_edge_keys = array("Q")
         # add edges from file
-        with open(allEdgesFile) as allEdgesfile:
+        with open_text(resolve_path(allEdgesFile)) as allEdgesfile:
             readEdges = csv.reader(allEdgesfile, delimiter=",")
             next(readEdges)
             for row in tqdm(readEdges, "All Edges Creation:"):
