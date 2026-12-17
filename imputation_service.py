@@ -67,6 +67,21 @@ _MAC_RE = re.compile(r"\*\d+:[A-Z]{2,}\b")
 _SEROLOGY_RE = re.compile(r"(?:^|[/+^~])(?:Cw|Bw|DR|DQ|DP|A|B|C)\d+(?:$|[/+^~])")
 
 
+# Where py-ard keeps its reference database (pyard-<imgt_version>.sqlite3).
+# py-ard's own default is <tmp>/pyard-<username>, which is wiped on reboot and
+# depends on the user, so a server would re-download the DB from IPD-IMGT/HLA
+# and NMDP. Keeping it in the repo lets a server run without internet: once
+# the file is present, py-ard finds every table it needs and makes no network
+# calls. Override with GRIM_PYARD_DATA_DIR.
+DEFAULT_PYARD_DATA_DIR = Path(__file__).resolve().parent / "data" / "pyard"
+
+
+def pyard_data_dir():
+    """Directory holding py-ard's SQLite DB (GRIM_PYARD_DATA_DIR or default)."""
+    env = os.environ.get("GRIM_PYARD_DATA_DIR")
+    return Path(env).expanduser() if env else DEFAULT_PYARD_DATA_DIR
+
+
 def _get_ard(imgt_version=None):
     """Lazily initialize and cache a py-ard ARD object.
 
@@ -76,10 +91,22 @@ def _get_ard(imgt_version=None):
     key = imgt_version or "Latest"
     if key in _ARD_CACHE:
         return _ARD_CACHE[key]
+    data_dir = pyard_data_dir()
+    db_file = data_dir / f"pyard-{key}.sqlite3"
+    if not db_file.is_file():
+        logger.warning(
+            "py-ard DB %s not found; py-ard will try to download and build it "
+            "(needs internet). On an offline machine copy pyard-%s.sqlite3 "
+            "into %s or set GRIM_PYARD_DATA_DIR.",
+            db_file,
+            key,
+            data_dir,
+        )
     try:
         import pyard
 
-        ard = pyard.init(imgt_version) if imgt_version else pyard.init()
+        data_dir.mkdir(parents=True, exist_ok=True)
+        ard = pyard.init(key, data_dir=str(data_dir))
     except Exception as e:  # noqa: BLE001 - any failure => no expansion available
         logger.warning(
             "py-ard init failed (version=%s); ambiguity codes will not be "
