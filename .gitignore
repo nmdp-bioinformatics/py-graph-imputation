@@ -190,3 +190,6 @@ graphs_wmda/
 # Personal helper scripts (kept locally, not part of the repo)
 curl.sh
 gen.sh
+
+# py-ard reference DB (see imputation_service.pyard_data_dir)
+data/pyard/

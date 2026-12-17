@@ -140,9 +140,17 @@ Loci that already have a `+` are left untouched.
 Notes and caveats:
 
 - **First init is slow.** py-ard's first `init()` downloads a large
-  IPD-IMGT/HLA reference database (cached under `$TMPDIR/pyard-$USER/` by
-  default). It is initialized **lazily** and cached, so only requests that
+  IPD-IMGT/HLA reference database (about 830 MB) and caches it as
+  `data/pyard/pyard-<imgt_version>.sqlite3` in this repo (`Latest` unless the
+  graph config sets `imgt_version`). Set `GRIM_PYARD_DATA_DIR` to use another
+  directory. It is initialized **lazily** and cached, so only requests that
   actually contain codes trigger it.
+- **Offline servers.** Once the SQLite file is present, py-ard makes no
+  network calls. To run without internet, copy `pyard-Latest.sqlite3` from a
+  machine that has built it (e.g. from `data/pyard/` or py-ard's own default
+  `$TMPDIR/pyard-$USER/`) into `data/pyard/` or `$GRIM_PYARD_DATA_DIR`. If the
+  file is missing, the server logs the expected path and imputes without
+  expansion.
 - **Graceful degradation.** If py-ard is not installed, or it cannot expand the
   input (e.g. an invalid allele/code), the original string is imputed as-is and
   the response carries an `expand_note` explaining why nothing was expanded.
